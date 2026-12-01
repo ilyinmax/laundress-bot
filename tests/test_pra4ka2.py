@@ -42,7 +42,7 @@ class Pra4ka2Tests(unittest.TestCase):
 
         now = datetime.now(TZ).replace(microsecond=0)
         for minutes_left, expected in (
-            (40, 5), (30, 5), (29, 2), (10, 2), (5, 2), (4, None)
+            (40, 5), (30, 5), (29, 2), (17, 2), (16, None), (10, None), (5, None)
         ):
             slot = now + timedelta(minutes=minutes_left)
             # Slot starts at a whole hour. Control the clock relative to it.
@@ -1726,6 +1726,60 @@ class Pra4ka2Tests(unittest.TestCase):
                 (uid, mid, future, 10),
             ).fetchone()[0]
         self.assertEqual(int(count), 1)
+
+    def test_active_hold_cannot_be_accepted_inside_15_minute_cutoff(self):
+        import waitlist_service as wl
+
+        uid = self.uid(1001)
+        mid = self.mid("Стиральная №1")
+        rid = wl.save_request(1001, [(7, 23)], [mid], False, "notify")
+
+        slot_start = datetime.now(TZ).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        fake_now = slot_start - timedelta(minutes=14)
+        expires = fake_now + timedelta(minutes=2)
+
+        with database.get_conn() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO slot_holds
+                (request_id,user_id,machine_id,date,hour,expires_at,context,status,created_at)
+                VALUES (?,?,?,?,?,?,'day','active',?)
+                """,
+                (
+                    rid, uid, mid, slot_start.date().isoformat(), slot_start.hour,
+                    expires.isoformat(timespec="seconds"),
+                    fake_now.isoformat(timespec="seconds"),
+                ),
+            )
+            hold_id = getattr(cur, "lastrowid", None)
+            if not hold_id:
+                hold_id = conn.execute(
+                    "SELECT id FROM slot_holds WHERE request_id=? ORDER BY id DESC LIMIT 1",
+                    (rid,),
+                ).fetchone()[0]
+
+        from unittest.mock import patch
+        class _FakeDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fake_now
+
+        with patch.object(wl, "datetime", _FakeDateTime):
+            result = asyncio.run(wl.accept_hold(int(hold_id), 1001))
+
+        self.assertIsNone(result)
+        with database.get_conn() as conn:
+            status = conn.execute(
+                "SELECT status FROM slot_holds WHERE id=?",
+                (int(hold_id),),
+            ).fetchone()[0]
+            count = conn.execute(
+                "SELECT COUNT(*) FROM bookings WHERE user_id=? AND date=? AND hour=?",
+                (uid, slot_start.date().isoformat(), slot_start.hour),
+            ).fetchone()[0]
+        self.assertEqual(str(status), "expired")
+        self.assertEqual(int(count), 0)
+
 
     def test_bulk_availability_matches_effective_hours(self):
         future = (datetime.now(TZ).date() + timedelta(days=1)).isoformat()
