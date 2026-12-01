@@ -2405,7 +2405,30 @@ async def accept_hold(hold_id: int, tg_id: int):
     if _slot_start(str(row[6]), int(row[7])) - now < timedelta(
         minutes=LATEST_CONFIRM_LEAD_MINUTES
     ):
-        await expire_hold(int(hold_id))
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE slot_holds SET status='expired' WHERE id=? AND status='active'",
+                (int(hold_id),),
+            )
+            if row[1]:
+                conn.execute(
+                    """
+                    INSERT INTO waitlist_offer_history
+                    (request_id,machine_id,date,hour,result,created_at)
+                    VALUES (?,?,?,?,?,?)
+                    """,
+                    (
+                        int(row[1]),
+                        int(row[4]),
+                        str(row[6]),
+                        int(row[7]),
+                        "expired",
+                        now.isoformat(timespec="seconds"),
+                    ),
+                )
+        _cancel_hold_expiry(int(hold_id))
+        # Deliberately do not redistribute: once the 15-minute confirmation
+        # cutoff is crossed the slot is considered too late for waitlist use.
         return None
 
     from booking_service import move_booking_safe
