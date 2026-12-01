@@ -36,7 +36,8 @@ def pretty_date(date_iso: str) -> str:
 
 HOLD_MINUTES = 5
 URGENT_HOLD_MINUTES = 2
-MIN_HOLD_LEAD_MINUTES = 5
+LATEST_CONFIRM_LEAD_MINUTES = 15
+MIN_HOLD_LEAD_MINUTES = LATEST_CONFIRM_LEAD_MINUTES + URGENT_HOLD_MINUTES
 MIN_AUTO_LEAD_MINUTES = 30
 OVERNIGHT_SAME_DAY_START_HOUR = 23
 OVERNIGHT_SAME_DAY_END_HOUR = 9
@@ -128,7 +129,14 @@ def _is_strictly_earlier_slot(
 def _hold_duration_minutes(
     date_iso: str, hour: int, now: datetime | None = None
 ) -> int | None:
-    """5 min normally; 2 min with 5–30 min lead; no offer under 5 min."""
+    """
+    5 min normally; 2 min for urgent offers.
+
+    A new offer is created only when the full urgent response window can end
+    no later than 15 minutes before slot start. This avoids assigning a wash
+    at the very last moment, when the previous physical wash may still be
+    finishing even though the database slot is free.
+    """
     now = now or datetime.now(TZ)
     lead = _slot_start(date_iso, hour) - now
     if lead < timedelta(minutes=MIN_HOLD_LEAD_MINUTES):
@@ -2386,7 +2394,17 @@ async def accept_hold(hold_id: int, tg_id: int):
         with get_conn() as conn:
             conn.execute("UPDATE slot_holds SET status='cancelled' WHERE id=?", (int(hold_id),))
         return None
-    if _dt(row[8]) <= datetime.now(TZ):
+    now = datetime.now(TZ)
+    if _dt(row[8]) <= now:
+        await expire_hold(int(hold_id))
+        return None
+
+    # A HOLD can never be accepted later than 15 minutes before the slot.
+    # This is checked again here because a user may tap an old Telegram button
+    # after the safe confirmation window has already closed.
+    if _slot_start(str(row[6]), int(row[7])) - now < timedelta(
+        minutes=LATEST_CONFIRM_LEAD_MINUTES
+    ):
         await expire_hold(int(hold_id))
         return None
 
