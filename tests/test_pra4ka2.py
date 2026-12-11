@@ -150,7 +150,9 @@ class Pra4ka2Tests(unittest.TestCase):
             "auto",
             schedule={day: [(7, 23)] for day in range(7)},
         )
-        target = datetime.now(TZ).date().isoformat()
+        # Use tomorrow so the test stays valid even when CI runs late
+        # at night and today's working hours have already ended.
+        target = (datetime.now(TZ).date() + timedelta(days=1)).isoformat()
         past = datetime.now(TZ) - timedelta(minutes=1)
         with database.get_conn() as conn:
             conn.execute(
