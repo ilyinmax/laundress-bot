@@ -282,6 +282,26 @@ class Pra4ka2Tests(unittest.TestCase):
         self.assertEqual(str(row[0]), before)
         self.assertEqual(int(row[1]), 1)
 
+    def test_background_forecast_edit_does_not_send_reply_keyboard(self):
+        from unittest.mock import AsyncMock
+        from handlers.pra4ka2 import _edit_waitlist_forecast_message
+
+        sent = type("Sent", (), {})()
+        sent.edit_text = AsyncMock()
+
+        asyncio.run(
+            _edit_waitlist_forecast_message(
+                sent,
+                "🔔 <b>Моя подписка</b>\n✅ <b>Подписка активна</b>",
+            )
+        )
+
+        sent.edit_text.assert_awaited_once_with(
+            "🔔 <b>Моя подписка</b>\n✅ <b>Подписка активна</b>",
+            parse_mode="HTML",
+        )
+
+
     def test_forecast_is_read_only_and_cached(self):
         import forecast_service as fs
         import waitlist_service as wl
