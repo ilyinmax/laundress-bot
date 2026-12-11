@@ -150,8 +150,13 @@ class Pra4ka2Tests(unittest.TestCase):
             "auto",
             schedule={day: [(7, 23)] for day in range(7)},
         )
-        target = datetime.now(TZ).date().isoformat()
-        past = datetime.now(TZ) - timedelta(minutes=1)
+        # Freeze this scenario during working hours so it does not depend on
+        # the wall clock of the CI runner.
+        fixed_now = datetime.now(TZ).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        target = fixed_now.date().isoformat()
+        past = fixed_now - timedelta(minutes=1)
         with database.get_conn() as conn:
             conn.execute(
                 """
@@ -166,9 +171,15 @@ class Pra4ka2Tests(unittest.TestCase):
                 ),
             )
 
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now
+
         fake_hold = AsyncMock(return_value=True)
         fake_booking = AsyncMock()
-        with patch.object(wl, "_create_hold", new=fake_hold), \
+        with patch.object(wl, "datetime", _FixedDateTime), \
+             patch.object(wl, "_create_hold", new=fake_hold), \
              patch.object(wl, "create_booking_safe", new=fake_booking):
             matched = asyncio.run(wl.distribute_date(target, context="day"))
 
@@ -281,6 +292,26 @@ class Pra4ka2Tests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(str(row[0]), before)
         self.assertEqual(int(row[1]), 1)
+
+    def test_background_forecast_edit_does_not_send_reply_keyboard(self):
+        from unittest.mock import AsyncMock
+        from handlers.pra4ka2 import _edit_waitlist_forecast_message
+
+        sent = type("Sent", (), {})()
+        sent.edit_text = AsyncMock()
+
+        asyncio.run(
+            _edit_waitlist_forecast_message(
+                sent,
+                "🔔 <b>Моя подписка</b>\n✅ <b>Подписка активна</b>",
+            )
+        )
+
+        sent.edit_text.assert_awaited_once_with(
+            "🔔 <b>Моя подписка</b>\n✅ <b>Подписка активна</b>",
+            parse_mode="HTML",
+        )
+
 
     def test_forecast_is_read_only_and_cached(self):
         import forecast_service as fs
