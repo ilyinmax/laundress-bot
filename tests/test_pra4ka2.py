@@ -150,10 +150,13 @@ class Pra4ka2Tests(unittest.TestCase):
             "auto",
             schedule={day: [(7, 23)] for day in range(7)},
         )
-        # Use tomorrow so the test stays valid even when CI runs late
-        # at night and today's working hours have already ended.
-        target = (datetime.now(TZ).date() + timedelta(days=1)).isoformat()
-        past = datetime.now(TZ) - timedelta(minutes=1)
+        # Freeze this scenario during working hours so it does not depend on
+        # the wall clock of the CI runner.
+        fixed_now = datetime.now(TZ).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        target = fixed_now.date().isoformat()
+        past = fixed_now - timedelta(minutes=1)
         with database.get_conn() as conn:
             conn.execute(
                 """
@@ -168,9 +171,15 @@ class Pra4ka2Tests(unittest.TestCase):
                 ),
             )
 
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now
+
         fake_hold = AsyncMock(return_value=True)
         fake_booking = AsyncMock()
-        with patch.object(wl, "_create_hold", new=fake_hold), \
+        with patch.object(wl, "datetime", _FixedDateTime), \
+             patch.object(wl, "_create_hold", new=fake_hold), \
              patch.object(wl, "create_booking_safe", new=fake_booking):
             matched = asyncio.run(wl.distribute_date(target, context="day"))
 
