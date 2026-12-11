@@ -609,6 +609,16 @@ def _compact_schedule(schedule: dict[int, list[tuple[int, int]]]) -> str:
     return "\n".join(lines)
 
 
+async def _edit_waitlist_forecast_message(sent, fresh: str) -> None:
+    """
+    Edit only the message text after a background forecast refresh.
+
+    Reply keyboards belong to the chat, not to an edited message. Passing a
+    ReplyKeyboardMarkup to editMessageText makes Telegram reject the edit.
+    """
+    await sent.edit_text(fresh, parse_mode="HTML")
+
+
 async def _waitlist_summary(tg_id: int, *, fast: bool = False) -> str:
     req = get_active_request_for_tg(tg_id)
     if not req:
@@ -778,11 +788,7 @@ async def waitlist_home(msg: types.Message, state: FSMContext):
                             await get_forecast(int(req[0]))
                             fresh = await _waitlist_summary(msg.from_user.id)
                             if fresh and fresh != summary:
-                                await sent.edit_text(
-                                    fresh,
-                                    parse_mode="HTML",
-                                    reply_markup=reply_menu(rows),
-                                )
+                                await _edit_waitlist_forecast_message(sent, fresh)
                         except Exception:
                             pass
                     asyncio.create_task(_refresh_forecast_message())
