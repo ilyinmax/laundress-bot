@@ -109,6 +109,22 @@ async def init_db_with_retries():
             delay = min(delay * 2, 60)
 
 
+async def _rebuild_runtime_jobs():
+    # Keep restart recovery event-loop friendly. These rebuilders touch many
+    # durable rows and scheduler jobs; running all three concurrently can block
+    # aiohttp health checks on small Render instances.
+    for name, rebuild in (
+        ("features", rebuild_feature_jobs),
+        ("waitlist", rebuild_waitlist_jobs),
+        ("exchange", rebuild_exchange_jobs),
+    ):
+        try:
+            await rebuild()
+        except Exception as exc:
+            print(f"⚠️ Recovery {name} failed: {exc}")
+        await asyncio.sleep(0)
+
+
 async def background_init(app: web.Application):
     try:
         await init_db_with_retries()
@@ -128,9 +144,7 @@ async def background_init(app: web.Application):
         print("✅ Init: ready")
 
         global REMINDERS_TASK, WH_RETRY_TASK
-        REMINDERS_TASK = asyncio.create_task(rebuild_feature_jobs())
-        asyncio.create_task(rebuild_waitlist_jobs())
-        asyncio.create_task(rebuild_exchange_jobs())
+        REMINDERS_TASK = asyncio.create_task(_rebuild_runtime_jobs())
         if datetime.now(ZoneInfo("Europe/Moscow")).hour == 23:
             asyncio.create_task(process_night_round())
 
