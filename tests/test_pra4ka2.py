@@ -1572,6 +1572,17 @@ class Pra4ka2Tests(unittest.TestCase):
         )
 
 
+    def test_startup_recovery_does_not_run_global_waitlist_rescan(self):
+        import waitlist_service as wl
+        from unittest.mock import AsyncMock, patch
+
+        fake = AsyncMock(return_value=0)
+        with patch.object(wl, "check_active_waitlist", new=fake):
+            asyncio.run(wl.rebuild_waitlist_jobs())
+
+        fake.assert_not_awaited()
+
+
     def test_startup_repairs_active_priority_older_than_last_wash(self):
         import waitlist_service as wl
 
