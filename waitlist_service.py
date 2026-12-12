@@ -750,7 +750,11 @@ async def rebuild_waitlist_jobs() -> None:
 
     repair_missing_night_auto_notifications(now=now)
     schedule_next_pending_notification()
-    await check_active_waitlist()
+    # Do not run a global waitlist rescan on every process restart.
+    # This recovery path runs immediately after the app becomes ready; a full
+    # distribute_date() sweep can block the asyncio loop long enough for Render
+    # health checks to time out and restart the service again. Normal matching
+    # remains event-driven: new/updated subscriptions and freed slots trigger it.
 
 
 def get_active_request_for_tg(tg_id: int):
