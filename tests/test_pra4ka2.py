@@ -313,6 +313,59 @@ class Pra4ka2Tests(unittest.TestCase):
         )
 
 
+    def test_forecast_refresh_task_is_retained_until_completion(self):
+        from handlers import pra4ka2 as ui
+
+        async def scenario():
+            gate = asyncio.Event()
+
+            async def worker():
+                await gate.wait()
+                return "done"
+
+            before = len(ui._BACKGROUND_TASKS)
+            ui._spawn_background(worker())
+            self.assertEqual(len(ui._BACKGROUND_TASKS), before + 1)
+            gate.set()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            self.assertEqual(len(ui._BACKGROUND_TASKS), before)
+
+        asyncio.run(scenario())
+
+    def test_forecast_refresh_falls_back_to_new_message_if_edit_fails(self):
+        from unittest.mock import AsyncMock, patch
+        from handlers import pra4ka2 as ui
+
+        sent = type("Sent", (), {})()
+        sent.edit_text = AsyncMock(side_effect=RuntimeError("telegram edit failed"))
+        sent.answer = AsyncMock()
+
+        fresh = (
+            "🔔 <b>Моя подписка</b>\n"
+            "✅ <b>Подписка активна</b>\n\n"
+            "📅 <b>Ориентировочная дата стирки</b>\n"
+            "<b>14 декабря</b>"
+        )
+
+        async def fake_forecast(_request_id):
+            return {"date": "14 декабря"}
+
+        with patch("forecast_service.get_forecast", new=AsyncMock(side_effect=fake_forecast)), \
+             patch.object(ui, "_waitlist_summary", new=AsyncMock(return_value=fresh)):
+            asyncio.run(
+                ui._refresh_waitlist_forecast_message(
+                    sent,
+                    tg_id=1001,
+                    request_id=1,
+                    initial_summary="⏳ Прогноз обновляется.",
+                )
+            )
+
+        sent.edit_text.assert_awaited_once()
+        sent.answer.assert_awaited_once_with(fresh, parse_mode="HTML")
+
+
     def test_forecast_is_read_only_and_cached(self):
         import forecast_service as fs
         import waitlist_service as wl
