@@ -43,6 +43,7 @@ TZ = ZoneInfo(TIMEZONE)
 router = Router()
 logger = logging.getLogger(__name__)
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
+FORECAST_UI_TIMEOUT_SECONDS = 15
 
 
 def _spawn_background(coro) -> None:
@@ -639,7 +640,10 @@ async def _refresh_waitlist_forecast_message(
     try:
         from forecast_service import get_forecast
 
-        await get_forecast(int(request_id))
+        await asyncio.wait_for(
+            get_forecast(int(request_id)),
+            timeout=FORECAST_UI_TIMEOUT_SECONDS,
+        )
         fresh = await _waitlist_summary(int(tg_id))
         if not fresh or fresh == initial_summary:
             return
@@ -662,7 +666,11 @@ async def _refresh_waitlist_forecast_message(
             request_id,
         )
         try:
-            fallback = await _waitlist_summary(int(tg_id))
+            fallback = await _waitlist_summary(int(tg_id), fast=True)
+            fallback = fallback.replace(
+                "⏳ Прогноз обновляется. Подписка продолжает работать.",
+                "⚠️ Прогноз временно недоступен. Подписка продолжает работать.",
+            )
             if fallback and fallback != initial_summary:
                 try:
                     await _edit_waitlist_forecast_message(sent, fallback)
