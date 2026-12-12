@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import html, math
+import asyncio, html, math
 from datetime import datetime, timedelta, time
 from zoneinfo import ZoneInfo
 
@@ -391,6 +391,7 @@ async def rebuild_feature_jobs(hours=None):
         ).fetchall()
     for tg,name,date,h in rows:
         await schedule_reminder(int(tg),str(name),ds(date),int(h),30)
+        await asyncio.sleep(0)
     with get_conn() as c:
         timers=c.execute(
             """
@@ -402,5 +403,8 @@ async def rebuild_feature_jobs(hours=None):
         ).fetchall()
     for bid,e in timers:
         try: enddt=datetime.fromisoformat(str(e))
-        except Exception: continue
+        except Exception:
+            await asyncio.sleep(0)
+            continue
         if enddt>now: schedule_pickup(int(bid),enddt)
+        await asyncio.sleep(0)
