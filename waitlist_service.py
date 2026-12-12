@@ -566,6 +566,7 @@ async def rebuild_waitlist_jobs() -> None:
         ).fetchall()
 
     for hold_id, expires_at, context, created_at in holds:
+        await asyncio.sleep(0)
         # night_pending is a durable fair-round reservation. It must not expire
         # before the second phase has actually shown the user the offer.
         if str(context) == "night_pending":
@@ -609,6 +610,7 @@ async def rebuild_waitlist_jobs() -> None:
         ).fetchall()
 
     for request_id, booking_id, date_value, hour in subscriptions:
+        await asyncio.sleep(0)
         if booking_id is None or date_value is None or hour is None:
             # Old matched rows whose booking has already been cleaned up should
             # no longer stay stuck forever.
@@ -645,6 +647,7 @@ async def rebuild_waitlist_jobs() -> None:
         ).fetchall()
     for (user_id,) in active_user_rows:
         sync_subscription_pause_for_user(int(user_id))
+        await asyncio.sleep(0)
 
     # A persistent subscription that has already completed a wash must never
     # keep waiting time from before that wash. This also repairs legacy rows
@@ -664,6 +667,7 @@ async def rebuild_waitlist_jobs() -> None:
         ).fetchall()
 
         for request_id, priority_since, occurred_at in active_rows:
+            await asyncio.sleep(0)
             try:
                 priority_dt = _dt(priority_since)
                 usage_dt = _dt(occurred_at)
@@ -700,6 +704,7 @@ async def rebuild_waitlist_jobs() -> None:
     from scheduler import scheduler
 
     for target_date, cutoff_at, status in unfinished_rounds:
+        await asyncio.sleep(0)
         target_date = str(target_date)
         if str(status) == "matching":
             scheduler.add_job(
@@ -732,6 +737,7 @@ async def rebuild_waitlist_jobs() -> None:
 
     today_iso = now.date().isoformat()
     for target_date, run_at in deferred_rows:
+        await asyncio.sleep(0)
         target_date = datetime.fromisoformat(str(target_date)).date().isoformat()
         planned = _dt(run_at)
         stale_or_too_far = (
@@ -748,7 +754,8 @@ async def rebuild_waitlist_jobs() -> None:
         if planned > now:
             _schedule_deferred_same_day_distribution(target_date, planned)
 
-    repair_missing_night_auto_notifications(now=now)
+    await asyncio.to_thread(repair_missing_night_auto_notifications, now=now)
+    await asyncio.sleep(0)
     schedule_next_pending_notification()
     # Do not run a global waitlist rescan on every process restart.
     # This recovery path runs immediately after the app becomes ready; a full
