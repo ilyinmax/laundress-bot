@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timedelta
 from html import escape
 from zoneinfo import ZoneInfo
@@ -40,6 +41,15 @@ from waitlist_service import (
 
 TZ = ZoneInfo(TIMEZONE)
 router = Router()
+logger = logging.getLogger(__name__)
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+
+def _spawn_background(coro) -> None:
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
 
 MONTHS = (
     "", "января", "февраля", "марта", "апреля", "мая", "июня",
@@ -619,6 +629,53 @@ async def _edit_waitlist_forecast_message(sent, fresh: str) -> None:
     await sent.edit_text(fresh, parse_mode="HTML")
 
 
+async def _refresh_waitlist_forecast_message(
+    sent,
+    *,
+    tg_id: int,
+    request_id: int,
+    initial_summary: str,
+) -> None:
+    try:
+        from forecast_service import get_forecast
+
+        await get_forecast(int(request_id))
+        fresh = await _waitlist_summary(int(tg_id))
+        if not fresh or fresh == initial_summary:
+            return
+
+        try:
+            await _edit_waitlist_forecast_message(sent, fresh)
+        except Exception:
+            logger.exception(
+                "Failed to edit waitlist forecast message for tg_id=%s request_id=%s",
+                tg_id,
+                request_id,
+            )
+            # Editing is optional UI sugar. If Telegram rejects the edit for
+            # any reason, deliver the finished result as a new message.
+            await sent.answer(fresh, parse_mode="HTML")
+    except Exception:
+        logger.exception(
+            "Failed to refresh waitlist forecast for tg_id=%s request_id=%s",
+            tg_id,
+            request_id,
+        )
+        try:
+            fallback = await _waitlist_summary(int(tg_id))
+            if fallback and fallback != initial_summary:
+                try:
+                    await _edit_waitlist_forecast_message(sent, fallback)
+                except Exception:
+                    await sent.answer(fallback, parse_mode="HTML")
+        except Exception:
+            logger.exception(
+                "Failed to publish forecast failure state for tg_id=%s request_id=%s",
+                tg_id,
+                request_id,
+            )
+
+
 async def _waitlist_summary(tg_id: int, *, fast: bool = False) -> str:
     req = get_active_request_for_tg(tg_id)
     if not req:
@@ -735,7 +792,10 @@ async def _waitlist_summary(tg_id: int, *, fast: bool = False) -> str:
             f"👥 Сейчас в очереди: <b>{int(forecast['waiting'])} человек</b>",
         ]
     else:
-        lines.append("⏳ Прогноз обновляется. Подписка продолжает работать.")
+        if fast:
+            lines.append("⏳ Прогноз обновляется. Подписка продолжает работать.")
+        else:
+            lines.append("⚠️ Прогноз временно недоступен. Подписка продолжает работать.")
     return "\n".join(lines) + settings
 
 
@@ -783,15 +843,14 @@ async def waitlist_home(msg: types.Message, state: FSMContext):
             if req:
                 from forecast_service import get_cached_forecast, get_forecast
                 if get_cached_forecast(int(req[0])) is None:
-                    async def _refresh_forecast_message():
-                        try:
-                            await get_forecast(int(req[0]))
-                            fresh = await _waitlist_summary(msg.from_user.id)
-                            if fresh and fresh != summary:
-                                await _edit_waitlist_forecast_message(sent, fresh)
-                        except Exception:
-                            pass
-                    asyncio.create_task(_refresh_forecast_message())
+                    _spawn_background(
+                        _refresh_waitlist_forecast_message(
+                            sent,
+                            tg_id=msg.from_user.id,
+                            request_id=int(req[0]),
+                            initial_summary=summary,
+                        )
+                    )
         except Exception:
             pass
         return sent
