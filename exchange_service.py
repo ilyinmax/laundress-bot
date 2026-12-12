@@ -1013,6 +1013,7 @@ async def rebuild_exchange_jobs() -> None:
         ).fetchall()
 
     for listing in listings:
+        await asyncio.sleep(0)
         with get_conn() as conn:
             fresh = _active_listing_row(conn, int(listing[0]))
             if not fresh:
@@ -1028,6 +1029,7 @@ async def rebuild_exchange_jobs() -> None:
         ).fetchall()
 
     for proposal_id, expires_at in proposals:
+        await asyncio.sleep(0)
         expiry = datetime.fromisoformat(str(expires_at))
         if expiry <= now:
             await expire_proposal(int(proposal_id))
