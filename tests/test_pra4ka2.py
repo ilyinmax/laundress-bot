@@ -366,6 +366,38 @@ class Pra4ka2Tests(unittest.TestCase):
         sent.answer.assert_awaited_once_with(fresh, parse_mode="HTML")
 
 
+    def test_forecast_refresh_timeout_replaces_updating_placeholder(self):
+        from unittest.mock import AsyncMock, patch
+        from handlers import pra4ka2 as ui
+
+        sent = type("Sent", (), {})()
+        sent.edit_text = AsyncMock()
+        sent.answer = AsyncMock()
+
+        updating = (
+            "🔔 <b>Моя подписка</b>\n"
+            "✅ <b>Подписка активна</b>\n\n"
+            "⏳ Прогноз обновляется. Подписка продолжает работать."
+        )
+
+        with patch("forecast_service.get_forecast", new=AsyncMock()), \
+             patch.object(ui.asyncio, "wait_for", new=AsyncMock(side_effect=asyncio.TimeoutError)), \
+             patch.object(ui, "_waitlist_summary", new=AsyncMock(return_value=updating)):
+            asyncio.run(
+                ui._refresh_waitlist_forecast_message(
+                    sent,
+                    tg_id=1001,
+                    request_id=1,
+                    initial_summary=updating,
+                )
+            )
+
+        sent.edit_text.assert_awaited_once()
+        edited_text = sent.edit_text.await_args.args[0]
+        self.assertIn("⚠️ Прогноз временно недоступен", edited_text)
+        self.assertNotIn("⏳ Прогноз обновляется", edited_text)
+
+
     def test_forecast_is_read_only_and_cached(self):
         import forecast_service as fs
         import waitlist_service as wl
